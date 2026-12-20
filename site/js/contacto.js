@@ -63,10 +63,26 @@
       var website =
         ($("contactWebsite") && $("contactWebsite").value) || "";
 
+      var requiredIds = [
+        "contactName",
+        "contactEmail",
+        "contactPhone",
+        "contactCompany",
+        "contactMessage",
+      ];
+      var firstInvalid = null;
+      requiredIds.forEach(function (id) {
+        var el = $(id);
+        if (!el) return;
+        var empty = !String(el.value || "").trim();
+        el.setAttribute("aria-invalid", empty ? "true" : "false");
+        if (empty && !firstInvalid) firstInvalid = el;
+      });
       if (!name || !email || !phone || !company || !challenge) {
         msg.hidden = false;
         msg.textContent = "Completa los campos obligatorios marcados con *.";
         msg.className = "form-msg is-error";
+        if (firstInvalid) firstInvalid.focus();
         return;
       }
 

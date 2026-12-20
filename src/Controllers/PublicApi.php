@@ -3,9 +3,13 @@ declare(strict_types=1);
 
 namespace Lpaezsis\Controllers;
 
+use Lpaezsis\Config;
 use Lpaezsis\Database;
 use Lpaezsis\Response;
 use Lpaezsis\Support\Cast;
+use Lpaezsis\Support\Http;
+use Lpaezsis\Support\ProductQuery;
+use Lpaezsis\Support\Schema;
 use PDO;
 
 final class PublicApi
@@ -13,7 +17,7 @@ final class PublicApi
     public static function handle(string $method, string $path): void
     {
         $method = strtoupper((string) ($method ?? 'GET'));
-        $path = self::normalizePath($path);
+        $path = Http::normalizeApiPath($path);
         if ($method === 'GET' && ($path === '/api' || $path === '/api/health')) {
             // Controllers live in src/Controllers → parent is src/
             $envPath = dirname(__DIR__) . '/.env';
@@ -124,30 +128,21 @@ final class PublicApi
         return Database::pdo();
     }
 
-    /**
-     * Normaliza paths de rewrite Apache (/api/foo.php → /api/foo).
-     * Evita 404 cuando el front-controller recibe el sufijo .php.
-     */
-    private static function normalizePath(string $path): string
-    {
-        $path = str_replace('\\', '/', (string) ($path ?? ''));
-        $path = '/' . trim($path, '/');
-        if ($path === '/' || $path === '') {
-            return '/api';
-        }
-        if (strlen($path) > 4 && substr($path, -4) === '.php') {
-            $path = substr($path, 0, -4);
-        }
-        // Colapsa slashes internos accidentales
-        $path = preg_replace('#/+#', '/', $path) ?? $path;
-        return $path;
-    }
-
     private static function body(): array
     {
-        $raw = file_get_contents('php://input') ?: '';
-        $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
+        return Http::jsonBody();
+    }
+
+    /** Error JSON: mensaje público genérico; detalle solo con APP_DEBUG. */
+    private static function fail(string $publicMessage, \Throwable $e, int $status = 500): void
+    {
+        if (Config::bool('APP_DEBUG')) {
+            Response::error($publicMessage, $status, [
+                'detail' => $e->getMessage(),
+            ]);
+            return;
+        }
+        Response::error($publicMessage, $status);
     }
 
     private static function settings(): void
@@ -246,7 +241,7 @@ final class PublicApi
 
             Response::json(array_merge($products, $brands));
         } catch (\Throwable $e) {
-            Response::error('Error en la búsqueda: ' . $e->getMessage(), 500);
+            self::fail('Error en la búsqueda', $e);
         }
     }
 
@@ -315,104 +310,50 @@ final class PublicApi
             $marcas = array_map($mapRow, $rows);
             Response::json(['marcas' => $marcas, 'brands' => $marcas]);
         } catch (\Throwable $e) {
-            Response::error('Error al consultar marcas: ' . $e->getMessage(), 500);
+            self::fail('Error al consultar marcas', $e);
         }
     }
 
     /** Lista plana de productos para api/productos.php (filtra por ?brand= / ?marca= / ?tipo=). */
     private static function productosList(): void
     {
-        AdminApi::ensureProductFichaColumn();
-        $featured = Cast::bool($_GET['featured'] ?? null, false);
-        $tipo = Cast::str($_GET['tipo'] ?? '');
+        Schema::ensureProductFichaColumn();
         $brand = Cast::str($_GET['brand'] ?? '');
         if ($brand === '') {
             $brand = Cast::str($_GET['marca'] ?? '');
         }
-
-        $sql = 'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                       b.slug AS brand_slug, b.name AS brand_name
-                FROM products p
-                LEFT JOIN categories c ON c.id = p.category_id
-                LEFT JOIN brands b ON b.id = p.brand_id
-                WHERE p.is_active = 1';
-        $params = [];
-        if ($featured) {
-            $sql .= ' AND p.is_featured = 1';
-        }
-        if ($tipo === 'equipo' || $tipo === 'repuesto') {
-            $sql .= ' AND p.tipo = ?';
-            $params[] = $tipo;
-        }
-        if ($brand !== '') {
-            if (ctype_digit($brand)) {
-                $sql .= ' AND p.brand_id = ?';
-                $params[] = (int) $brand;
-            } else {
-                $sql .= ' AND b.slug = ?';
-                $params[] = $brand;
-            }
-        }
-        $sql .= ' ORDER BY p.sort_order, p.name';
         try {
-            if ($params) {
-                $st = self::pdo()->prepare($sql);
-                $st->execute($params);
-                $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-            } else {
-                $rows = self::pdo()->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-            }
+            $rows = ProductQuery::fetchList(self::pdo(), [
+                'featured' => Cast::bool($_GET['featured'] ?? null, false),
+                'tipo' => Cast::str($_GET['tipo'] ?? ''),
+                'brand' => $brand,
+            ]);
             Response::json($rows);
         } catch (\Throwable $e) {
-            Response::error('Error al consultar productos: ' . $e->getMessage(), 500);
+            self::fail('Error al consultar productos', $e);
         }
     }
 
     /** Lista forzada de repuestos: api/repuestos.php (?q=&brand=&marca=). */
     private static function repuestosList(): void
     {
-        $_GET['tipo'] = 'repuesto';
         $q = Cast::str($_GET['q'] ?? '');
         if ($q === '') {
             $q = Cast::str($_GET['search'] ?? '');
         }
-
-        $sql = 'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                       b.slug AS brand_slug, b.name AS brand_name
-                FROM products p
-                LEFT JOIN categories c ON c.id = p.category_id
-                LEFT JOIN brands b ON b.id = p.brand_id
-                WHERE p.is_active = 1 AND p.tipo = ?';
-        $params = ['repuesto'];
         $brand = Cast::str($_GET['brand'] ?? '');
         if ($brand === '') {
             $brand = Cast::str($_GET['marca'] ?? '');
         }
-        if ($brand !== '') {
-            if (ctype_digit($brand)) {
-                $sql .= ' AND p.brand_id = ?';
-                $params[] = (int) $brand;
-            } else {
-                $sql .= ' AND b.slug = ?';
-                $params[] = $brand;
-            }
-        }
-        if ($q !== '') {
-            $sql .= ' AND (p.name LIKE ? OR p.slug LIKE ? OR p.description LIKE ? OR COALESCE(p.seo_title, \'\') LIKE ?)';
-            $like = '%' . $q . '%';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-        }
-        $sql .= ' ORDER BY p.sort_order, p.name';
         try {
-            $st = self::pdo()->prepare($sql);
-            $st->execute($params);
-            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+            $rows = ProductQuery::fetchList(self::pdo(), [
+                'tipo' => 'repuesto',
+                'brand' => $brand,
+                'q' => $q,
+            ]);
             Response::json($rows);
         } catch (\Throwable $e) {
-            Response::error('Error al consultar repuestos: ' . $e->getMessage(), 500);
+            self::fail('Error al consultar repuestos', $e);
         }
     }
 
@@ -462,7 +403,7 @@ final class PublicApi
 
             Response::json($resultado);
         } catch (\Throwable $e) {
-            Response::error('Error al obtener soluciones: ' . $e->getMessage(), 500);
+            self::fail('Error al obtener soluciones', $e);
         }
     }
 
@@ -473,7 +414,7 @@ final class PublicApi
     private static function sectores(): void
     {
         try {
-            self::ensureSectoresSchema();
+            Schema::ensureSectores();
             $stmt = self::pdo()->query(
                 'SELECT id, nombre, slug, imagen_url, link_url, orden
                  FROM sectores
@@ -496,7 +437,7 @@ final class PublicApi
             }, $rows ?: []);
             Response::json($resultado);
         } catch (\Throwable $e) {
-            Response::error('Error al obtener sectores: ' . $e->getMessage(), 500);
+            self::fail('Error al obtener sectores', $e);
         }
     }
 
@@ -554,47 +495,14 @@ final class PublicApi
             }
             Response::json($resultado);
         } catch (\Throwable $e) {
-            Response::error('Error al obtener industrias: ' . $e->getMessage(), 500);
+            self::fail('Error al obtener industrias', $e);
         }
     }
 
-    /** Crea tabla sectores + seed de 4 ítems si aún no existe. */
+    /** @deprecated Preferir Schema::ensureSectores() */
     public static function ensureSectoresSchema(): void
     {
-        $pdo = self::pdo();
-        $pdo->exec(
-            'CREATE TABLE IF NOT EXISTS sectores (
-                id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-                nombre VARCHAR(150) NOT NULL,
-                slug VARCHAR(80) NOT NULL,
-                imagen_url VARCHAR(500) NOT NULL DEFAULT \'\',
-                link_url VARCHAR(500) NOT NULL DEFAULT \'\',
-                orden INT NOT NULL DEFAULT 0,
-                activo TINYINT(1) NOT NULL DEFAULT 1,
-                created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                UNIQUE KEY uq_sectores_slug (slug),
-                KEY idx_sectores_orden (orden, activo)
-             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
-        );
-        $count = (int) $pdo->query('SELECT COUNT(*) FROM sectores')->fetchColumn();
-        if ($count > 0) {
-            return;
-        }
-        $seed = [
-            ['Alimentos y bebidas', 'alimentos-bebidas', 'img/hero/cans.jpg', 'catalogo.html?category=secado', 10],
-            ['Packaging y fin de línea', 'packaging-fin-de-linea', 'img/hero/line.jpg', 'catalogo.html?category=packaging', 20],
-            ['Farmacéutica y salas limpias', 'farmaceutica-salas-limpias', 'img/hero/plant.jpg', 'catalogo.html?category=limpieza', 30],
-            ['Mantención y repuestos', 'mantencion-repuestos', 'img/products/A07-10015.jpg', 'repuestos.html', 40],
-        ];
-        $ins = $pdo->prepare(
-            'INSERT INTO sectores (nombre, slug, imagen_url, link_url, orden, activo)
-             VALUES (?, ?, ?, ?, ?, 1)'
-        );
-        foreach ($seed as $row) {
-            $ins->execute($row);
-        }
+        Schema::ensureSectores();
     }
 
     /**
@@ -603,7 +511,7 @@ final class PublicApi
     private static function banners(): void
     {
         try {
-            self::ensureBannersSchema();
+            Schema::ensureBanners();
             $stmt = self::pdo()->query(
                 'SELECT id, titulo, subtitulo, imagen_url,
                         texto_btn_1, link_btn_1, texto_btn_2, link_btn_2, orden
@@ -629,66 +537,14 @@ final class PublicApi
             }, $rows ?: []);
             Response::json($resultado);
         } catch (\Throwable $e) {
-            Response::error('Error al obtener banners: ' . $e->getMessage(), 500);
+            self::fail('Error al obtener banners', $e);
         }
     }
 
-    /** Crea tabla banners + seed del hero actual si aún no existe. */
+    /** @deprecated Preferir Schema::ensureBanners() */
     public static function ensureBannersSchema(): void
     {
-        $pdo = self::pdo();
-        $pdo->exec(
-            'CREATE TABLE IF NOT EXISTS banners (
-                id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-                titulo VARCHAR(255) NOT NULL DEFAULT \'\',
-                subtitulo TEXT NULL,
-                imagen_url VARCHAR(500) NOT NULL DEFAULT \'\',
-                texto_btn_1 VARCHAR(120) NOT NULL DEFAULT \'\',
-                link_btn_1 VARCHAR(500) NOT NULL DEFAULT \'\',
-                texto_btn_2 VARCHAR(120) NOT NULL DEFAULT \'\',
-                link_btn_2 VARCHAR(500) NOT NULL DEFAULT \'\',
-                orden INT NOT NULL DEFAULT 0,
-                activo TINYINT(1) NOT NULL DEFAULT 1,
-                created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                KEY idx_banners_orden (orden, activo)
-             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
-        );
-        $count = (int) $pdo->query('SELECT COUNT(*) FROM banners')->fetchColumn();
-        if ($count > 0) {
-            return;
-        }
-        $seed = [
-            [
-                'Soluciones industriales para optimizar tu línea de producción',
-                'Secado · Soplado · Limpieza · Packaging · Fin de línea. Tecnología especializada, ingeniería y soporte técnico local en Chile.',
-                'img/hero/line.jpg',
-                'Pedir Cotización',
-                'contacto.html',
-                'Evaluar Mi Aplicación',
-                'catalogo.html?tipo=equipo',
-                10,
-            ],
-            [
-                'Tecnología especializada para plantas en Chile',
-                'Secado, soplado y fin de línea con soporte técnico local. Representantes Sonic Air Systems.',
-                'img/hero/3piece_cans.jpg',
-                'Pedir Cotización',
-                'contacto.html',
-                'Ver Catálogo',
-                'catalogo.html?tipo=equipo',
-                20,
-            ],
-        ];
-        $ins = $pdo->prepare(
-            'INSERT INTO banners
-             (titulo, subtitulo, imagen_url, texto_btn_1, link_btn_1, texto_btn_2, link_btn_2, orden, activo)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)'
-        );
-        foreach ($seed as $row) {
-            $ins->execute($row);
-        }
+        Schema::ensureBanners();
     }
 
     private static function brandDetail(string $slug): void
@@ -711,63 +567,26 @@ final class PublicApi
         }
         $brand['gallery'] = $gallery;
 
-        $p = self::pdo()->prepare(
-            'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                    b.slug AS brand_slug, b.name AS brand_name
-             FROM products p
-             LEFT JOIN categories c ON c.id = p.category_id
-             LEFT JOIN brands b ON b.id = p.brand_id
-             WHERE p.brand_id = ? AND p.is_active = 1
-             ORDER BY p.sort_order, p.name'
-        );
-        $p->execute([(int) $brand['id']]);
-        Response::json(['brand' => $brand, 'products' => $p->fetchAll()]);
+        $products = ProductQuery::fetchList(self::pdo(), [
+            'brandId' => (int) $brand['id'],
+        ]);
+        Response::json(['brand' => $brand, 'products' => $products]);
     }
 
     private static function products(): void
     {
-        AdminApi::ensureProductFichaColumn();
-        $featured = Cast::bool($_GET['featured'] ?? null, false);
-        $tipo = Cast::str($_GET['tipo'] ?? '');
-        $sql = 'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                       b.slug AS brand_slug, b.name AS brand_name
-                FROM products p
-                LEFT JOIN categories c ON c.id = p.category_id
-                LEFT JOIN brands b ON b.id = p.brand_id
-                WHERE p.is_active = 1';
-        $params = [];
-        if ($featured) {
-            $sql .= ' AND p.is_featured = 1';
-        }
-        if ($tipo === 'equipo' || $tipo === 'repuesto') {
-            $sql .= ' AND p.tipo = ?';
-            $params[] = $tipo;
-        }
-        $sql .= ' ORDER BY p.sort_order, p.name';
-        if ($params) {
-            $st = self::pdo()->prepare($sql);
-            $st->execute($params);
-            $rows = $st->fetchAll();
-        } else {
-            $rows = self::pdo()->query($sql)->fetchAll();
-        }
+        Schema::ensureProductFichaColumn();
+        $rows = ProductQuery::fetchList(self::pdo(), [
+            'featured' => Cast::bool($_GET['featured'] ?? null, false),
+            'tipo' => Cast::str($_GET['tipo'] ?? ''),
+        ]);
         Response::json(['products' => $rows]);
     }
 
     private static function productDetail(string $slug): void
     {
-        AdminApi::ensureProductFichaColumn();
-        $stmt = self::pdo()->prepare(
-            'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                    b.slug AS brand_slug, b.name AS brand_name
-             FROM products p
-             LEFT JOIN categories c ON c.id = p.category_id
-             LEFT JOIN brands b ON b.id = p.brand_id
-             WHERE p.slug = ? AND p.is_active = 1
-             LIMIT 1'
-        );
-        $stmt->execute([$slug]);
-        $row = $stmt->fetch();
+        Schema::ensureProductFichaColumn();
+        $row = ProductQuery::fetchBySlug(self::pdo(), $slug);
         if (!$row) {
             Response::error('Producto no encontrado', 404);
             return;
@@ -847,6 +666,7 @@ final class PublicApi
                  VALUES (?, ?, ?, ?, ?)'
             );
             $prod = $pdo->prepare('SELECT id, name, sale_mode FROM products WHERE id = ? LIMIT 1');
+            $inserted = 0;
             foreach ($items as $item) {
                 if (!is_array($item)) {
                     continue;
@@ -865,6 +685,12 @@ final class PublicApi
                     $p['sale_mode'] ?: 'quote',
                     $qty,
                 ]);
+                $inserted++;
+            }
+            if ($inserted === 0) {
+                $pdo->rollBack();
+                Response::error('No hay productos válidos en la cotización');
+                return;
             }
             $pdo->commit();
             Response::json(['public_code' => $code]);

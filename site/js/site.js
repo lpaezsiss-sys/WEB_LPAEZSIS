@@ -70,6 +70,9 @@
       toast = document.createElement("div");
       toast.id = "toast";
       toast.className = "toast";
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      toast.setAttribute("aria-atomic", "true");
       document.body.appendChild(toast);
     }
     toast.hidden = false;
@@ -482,6 +485,11 @@
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
       toggle.setAttribute("aria-label", open ? "Cerrar menú" : "Abrir menú");
       document.body.classList.toggle("nav-open", open);
+      var main = document.getElementById("main");
+      if (main) {
+        if (open) main.setAttribute("aria-hidden", "true");
+        else main.removeAttribute("aria-hidden");
+      }
     }
 
     setOpen(false);
@@ -498,7 +506,9 @@
     });
 
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape" || !nav.classList.contains("is-open")) return;
+      setOpen(false);
+      toggle.focus();
     });
 
     window.addEventListener("resize", function () {
@@ -569,11 +579,14 @@
     clearQuote: clearQuote,
     showToast: showToast,
     productCardHtml: productCardHtml,
+    normalizeMediaUrl: normalizeMediaUrl,
     resolveProductImage: resolveProductImage,
+    resolveProductWebp: resolveProductWebp,
     resolveCategoryImage: resolveCategoryImage,
     observeReveals: observeReveals,
     queryParam: queryParam,
     escapeHtml: escapeHtml,
+    escapeAttr: escapeAttr,
     injectJsonLd: injectJsonLd,
     updateBadges: updateBadges,
     getSettings: function () {

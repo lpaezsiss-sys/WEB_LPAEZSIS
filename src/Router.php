@@ -5,19 +5,14 @@ namespace Lpaezsis;
 
 use Lpaezsis\Controllers\AdminApi;
 use Lpaezsis\Controllers\PublicApi;
+use Lpaezsis\Support\Http;
 
 final class Router
 {
     public static function dispatch(string $method, string $path): void
     {
         $method = strtoupper((string) ($method ?? 'GET'));
-        $path = '/' . trim((string) ($path ?? ''), '/');
-        if ($path === '/') {
-            $path = '/api';
-        }
-        if (strncmp($path, '/api', 4) !== 0) {
-            $path = '/api' . ($path === '/' ? '' : $path);
-        }
+        $path = Http::normalizeApiPath((string) ($path ?? ''));
 
         try {
             if (strncmp($path, '/api/admin', 10) === 0) {

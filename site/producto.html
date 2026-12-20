@@ -20,7 +20,7 @@
       <span class="breadcrumb-sep" aria-hidden="true">/</span>
       <span id="crumbCurrent"></span>
     </nav>
-    <p class="empty-state" id="productLoading">Cargando producto…</p>
+    <p class="empty-state" id="productLoading" role="status" aria-live="polite">Cargando producto…</p>
     <div class="detail-layout" id="productDetail" hidden>
       <div class="detail-visual" id="productVisual">LPAEZ</div>
       <div>
@@ -30,7 +30,7 @@
         <p class="product-price" id="productPrice"></p>
         <div class="qty-row" role="group" aria-label="Cantidad">
           <button type="button" id="qtyMinus" aria-label="Quitar">−</button>
-          <span id="qtyCount">1</span>
+          <span id="qtyCount" aria-live="polite" aria-atomic="true">1</span>
           <button type="button" id="qtyPlus" aria-label="Agregar">+</button>
         </div>
         <div class="actions-row" id="productActions"></div>
@@ -38,8 +38,8 @@
     </div>
   </main>
   <div id="site-footer-mount"></div>
-  <script src="js/layout.js?v=38"></script>
-  <script src="js/site.js?v=33"></script>
+  <script src="js/layout.js?v=39"></script>
+  <script src="js/site.js?v=34"></script>
   <script>
     var qty = 1;
     var product = null;
@@ -158,6 +158,8 @@
             { "@type": "ListItem", position: 3, name: product.name }
           ]
         });
+      }).catch(function () {
+        showProductMissing("No se pudo cargar el producto. Revisa tu conexión e intenta de nuevo.");
       });
     }
   </script>

@@ -349,6 +349,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     container.setAttribute("aria-busy", "false");
   }
 
+  function showDemoBanner(message) {
+    var existing = document.getElementById("catalogDemoBanner");
+    if (existing) {
+      existing.textContent = message;
+      existing.hidden = false;
+      return;
+    }
+    var banner = document.createElement("p");
+    banner.id = "catalogDemoBanner";
+    banner.className = "empty-state catalog-demo-banner";
+    banner.setAttribute("role", "status");
+    banner.setAttribute("aria-live", "polite");
+    banner.textContent = message;
+    if (container && container.parentNode) {
+      container.parentNode.insertBefore(banner, container);
+    }
+  }
+
   function showLoader() {
     if (loader) {
       loader.style.display = "";
@@ -417,6 +435,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       allCategories = MOCK_CATEGORIES.slice();
       allBrands = MOCK_BRANDS.slice();
+      showDemoBanner(
+        "No se pudo conectar a la API. Mostrando datos de demostración."
+      );
       return allProducts;
     }
   }
@@ -859,7 +880,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         pdfUrl = "/" + pdfUrl.replace(/^\.\//, "");
       }
       datasheetBody.innerHTML =
-        `<h3>Ficha técnica</h3><p><strong>${escapeHtml(name)}</strong></p>` +
+        `<h3 id="datasheetTitle">Ficha técnica</h3><p><strong>${escapeHtml(name)}</strong></p>` +
         `<p class="product-sku">SKU / Parte: ${escapeHtml(sku)}</p>` +
         `<p>Descarga el PDF o solicítalo con tu cotización.</p>` +
         `<div class="empty-actions"><a class="btn btn-primary" href="${escapeAttr(pdfUrl)}" target="_blank" rel="noopener">Ver Ficha (PDF)</a>` +
@@ -883,6 +904,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (err) {
     console.warn("[CATALOGO JS] fallback forzado a MOCK_PRODUCTS", err);
     allProducts = MOCK_PRODUCTS.slice();
+    showDemoBanner(
+      "No se pudo conectar a la API. Mostrando datos de demostración."
+    );
   } finally {
     hideLoader();
     renderGrid();

@@ -22,3 +22,8 @@ Thumbs.db
 # Editor
 .idea/
 .vscode/
+
+# PHP deps / tests
+/vendor/
+.phpunit.result.cache
+composer.lock

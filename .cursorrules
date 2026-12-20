@@ -1,0 +1,54 @@
+# LPAEZsis — reglas para agentes Cursor
+
+## Stack
+
+- Backend: PHP 7.4+ / **8.1 recomendado**, PDO MySQL, sin framework.
+- Front: HTML estático + JS vanilla (IIFE / `window.Lpaez`), CSS en `site/css/`.
+- Tests: PHPUnit 9 (`composer test`). Preview: `tools/preview_server.py` + SQLite.
+- Hosting: BlueHosting cPanel; deploy vía **WebDAV :2078** (no Git en el servidor).
+- Autoload: PSR-4 `Lpaezsis\` → `src/` (y bootstrap legacy en `src/bootstrap.php`).
+
+## Estructura
+
+```text
+site/                 front + api stubs
+site/js/site.js       runtime compartido (window.Lpaez)
+src/Controllers/      PublicApi, AdminApi
+src/Support/          Cast, Http, ProductQuery, Schema, Upload, Slug, …
+data/                 SQL + sqlite preview
+tests/Unit|Integration
+tools/                smoke, preview, scripts
+```
+
+## Convenciones de código
+
+- `declare(strict_types=1);` en PHP nuevo.
+- Entrada HTTP: siempre `Cast::str/int/bool/arr` o `Http::jsonBody()`.
+- Paths API: `Http::normalizeApiPath()` (strip `.php`, prefijo `/api`).
+- Listados de productos: `ProductQuery::buildList/fetchList` (no copiar JOINs).
+- DDL/seed: `Schema::ensure*` (no ciclo PublicApi ↔ AdminApi).
+- Errores públicos: mensaje genérico; `detail` solo si `APP_DEBUG=1`.
+- JS: preferir `window.Lpaez.*` (`normalizeMediaUrl`, `resolveProductImage`, `resolveProductWebp`, `escapeHtml`) antes de reimplementar.
+- Cache bust: subir `?v=` en `<script>`/`<link>` al cambiar assets.
+
+## Reglas estrictas (no romper)
+
+1. **No** inventar `.webp` bajo `img/uploads/`.
+2. **No** cambiar shapes JSON públicos (dual keys, arrays planos).
+3. **No** sobrescribir `site/admin/js/admin.js` de prod sin consolidar vs git.
+4. **No** commitear `.env`, claves WebDAV/cPanel/MySQL.
+5. **No** quitar honeypot `website` ni `Options -MultiViews` en `.htaccess`.
+6. Firmas de `Upload` y Auth bearer/`hash_equals` se mantienen.
+7. Rama de trabajo: `cursor/<nombre>-5af8`; PR base `main` salvo indicación.
+8. Tras cambios PHP 8.1 / API: correr `composer test` y, si hay deploy, `tools/smoke_api_php81.php`.
+
+## Refactors preferidos
+
+- Extraer a `src/Support/`, no engordar controllers.
+- A11y: `aria-live` en toasts/loaders, foco en skip-link y menú Escape.
+- Tests primero para lógica pura (Cast, Http, ProductQuery, media contract).
+
+## Idioma
+
+- UI y copy: español (Chile).
+- Comentarios de código: español o inglés; mensajes de error API en español.

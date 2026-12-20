@@ -195,6 +195,12 @@ async function initMarcasPage() {
     document.getElementById("brandSelectorGrid") ||
     document.querySelector(".brand-selector");
   var loaderEl = document.getElementById("brandLoadingText");
+  if (loaderEl) {
+    loaderEl.hidden = false;
+    loaderEl.style.display = "";
+    loaderEl.setAttribute("role", "status");
+    loaderEl.setAttribute("aria-live", "polite");
+  }
 
   try {
     var url =
@@ -754,8 +760,11 @@ async function loadBrandProducts(brandIdentifier, brandOrName) {
     }
   } catch (err) {
     console.error("Error cargando catálogo de la marca:", err);
-    equiposGrid.innerHTML =
-      '<p class="no-products">No se pudo cargar el catálogo de esta marca.</p>';
-    if (repuestosSection) repuestosSection.style.display = "none";
+    var errHtml =
+      '<p class="no-products" role="alert">No se pudo cargar el catálogo de esta marca.</p>';
+    equiposGrid.innerHTML = errHtml;
+    if (repuestosGrid) repuestosGrid.innerHTML = errHtml;
+    if (equiposSection) equiposSection.style.display = "block";
+    if (repuestosSection) repuestosSection.style.display = "block";
   }
 }
