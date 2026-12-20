@@ -352,9 +352,19 @@
     var href = link.getAttribute("href");
     if (!href || href === "#" || href.length < 2) return;
     var id = decodeURIComponent(href.slice(1));
-    if (!document.getElementById(id)) return;
+    var target = document.getElementById(id);
+    if (!target) return;
     e.preventDefault();
+    // Skip-link / anclas: mover foco real para teclado y lectores de pantalla
+    if (!target.hasAttribute("tabindex")) {
+      target.setAttribute("tabindex", "-1");
+    }
     scrollToAnchor(id, "smooth");
+    try {
+      target.focus({ preventScroll: true });
+    } catch (err) {
+      target.focus();
+    }
     // Keep hash out of the URL — mobile browsers re-snap to fragments while scrolling.
     clearLocationHash();
   });

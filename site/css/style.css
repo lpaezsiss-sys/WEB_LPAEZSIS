@@ -2895,7 +2895,7 @@ body.nav-open {
   color: #1e293b;
   outline: none;
   width: 100%;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
   font: inherit;
   transition: border-color 0.2s;
 }

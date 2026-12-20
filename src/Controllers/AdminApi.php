@@ -7,6 +7,9 @@ use Lpaezsis\Auth;
 use Lpaezsis\Database;
 use Lpaezsis\Response;
 use Lpaezsis\Support\Cast;
+use Lpaezsis\Support\Http;
+use Lpaezsis\Support\ProductQuery;
+use Lpaezsis\Support\Schema;
 use Lpaezsis\Support\Slug;
 use Lpaezsis\Support\Upload;
 use PDO;
@@ -16,12 +19,7 @@ final class AdminApi
     public static function handle(string $method, string $path): void
     {
         $method = strtoupper(Cast::str($method, 'GET'));
-        $path = Cast::str($path);
-        // Alinea con PublicApi::normalizePath (strip .php de rewrites)
-        $path = '/' . trim(str_replace('\\', '/', $path), '/');
-        if (strlen($path) > 4 && substr($path, -4) === '.php') {
-            $path = substr($path, 0, -4);
-        }
+        $path = Http::normalizeApiPath(Cast::str($path));
         $sub = substr($path, strlen('/api/admin')) ?: '/';
         $sub = Cast::str($sub, '/');
         if ($sub === '') {
@@ -144,7 +142,7 @@ final class AdminApi
 
         // Sectores (home "Sectores donde trabajamos")
         if ($method === 'GET' && $sub === '/sectores') {
-            PublicApi::ensureSectoresSchema();
+            Schema::ensureSectores();
             $rows = self::pdo()->query(
                 'SELECT * FROM sectores ORDER BY orden ASC, nombre ASC'
             )->fetchAll();
@@ -175,7 +173,7 @@ final class AdminApi
 
         // Banners Hero
         if ($method === 'GET' && $sub === '/banners') {
-            PublicApi::ensureBannersSchema();
+            Schema::ensureBanners();
             $rows = self::pdo()->query(
                 'SELECT * FROM banners ORDER BY orden ASC, id ASC'
             )->fetchAll();
@@ -209,28 +207,18 @@ final class AdminApi
         }
 
         if ($method === 'GET' && $sub === '/products') {
-            self::ensureProductFichaColumn();
+            Schema::ensureProductFichaColumn();
             $tipo = strtolower(Cast::str($_GET['tipo'] ?? ''));
-            $sql = 'SELECT p.*, c.slug AS category_slug, c.name AS category_name,
-                        b.slug AS brand_slug, b.name AS brand_name,
-                        i.slug AS industria_slug, i.nombre AS industria_nombre
-                 FROM products p
-                 LEFT JOIN categories c ON c.id = p.category_id
-                 LEFT JOIN brands b ON b.id = p.brand_id
-                 LEFT JOIN industrias i ON i.id = p.industria_id';
-            if ($tipo === 'equipo' || $tipo === 'repuesto') {
-                $sql .= ' WHERE p.tipo = ?';
-                $stmt = self::pdo()->prepare($sql . ' ORDER BY p.sort_order, p.name');
-                $stmt->execute([$tipo]);
-                $rows = $stmt->fetchAll();
-            } else {
-                $rows = self::pdo()->query($sql . ' ORDER BY p.sort_order, p.name')->fetchAll();
-            }
+            $rows = ProductQuery::fetchList(self::pdo(), [
+                'activeOnly' => false,
+                'tipo' => ($tipo === 'equipo' || $tipo === 'repuesto') ? $tipo : '',
+                'withIndustria' => true,
+            ]);
             Response::json(['products' => $rows]);
             return;
         }
         if ($method === 'GET' && preg_match('#^/products/(\d+)$#', $sub, $m)) {
-            self::ensureProductFichaColumn();
+            Schema::ensureProductFichaColumn();
             $stmt = self::pdo()->prepare('SELECT * FROM products WHERE id = ? LIMIT 1');
             $stmt->execute([(int) $m[1]]);
             $row = $stmt->fetch();
@@ -312,9 +300,7 @@ final class AdminApi
 
     private static function body(): array
     {
-        $raw = file_get_contents('php://input') ?: '';
-        $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
+        return Http::jsonBody();
     }
 
     private static function login(): void
@@ -765,7 +751,7 @@ final class AdminApi
 
     private static function createSector(): void
     {
-        PublicApi::ensureSectoresSchema();
+        Schema::ensureSectores();
         $b = self::body();
         $nombre = Cast::str($b['nombre'] ?? '');
         if ($nombre === '') {
@@ -796,7 +782,7 @@ final class AdminApi
 
     private static function updateSector(int $id): void
     {
-        PublicApi::ensureSectoresSchema();
+        Schema::ensureSectores();
         $b = self::body();
         if (array_key_exists('activo', $b)) {
             $b['activo'] = !empty($b['activo']) ? 1 : 0;
@@ -834,7 +820,7 @@ final class AdminApi
      */
     private static function saveSectorForm(int $id): void
     {
-        PublicApi::ensureSectoresSchema();
+        Schema::ensureSectores();
         $stmt = self::pdo()->prepare('SELECT * FROM sectores WHERE id = ? LIMIT 1');
         $stmt->execute([$id]);
         $existing = $stmt->fetch();
@@ -888,7 +874,7 @@ final class AdminApi
 
     private static function uploadSectorImagen(int $id): void
     {
-        PublicApi::ensureSectoresSchema();
+        Schema::ensureSectores();
         $stmt = self::pdo()->prepare('SELECT id FROM sectores WHERE id = ? LIMIT 1');
         $stmt->execute([$id]);
         if (!$stmt->fetch()) {
@@ -912,14 +898,14 @@ final class AdminApi
 
     private static function deleteSector(int $id): void
     {
-        PublicApi::ensureSectoresSchema();
+        Schema::ensureSectores();
         self::pdo()->prepare('DELETE FROM sectores WHERE id = ?')->execute([$id]);
         Response::json(['ok' => true]);
     }
 
     private static function createBanner(): void
     {
-        PublicApi::ensureBannersSchema();
+        Schema::ensureBanners();
         $b = self::body();
         $titulo = Cast::str($b['titulo'] ?? '');
         if ($titulo === '') {
@@ -946,7 +932,7 @@ final class AdminApi
 
     private static function updateBanner(int $id): void
     {
-        PublicApi::ensureBannersSchema();
+        Schema::ensureBanners();
         $b = self::body();
         if (array_key_exists('activo', $b)) {
             $b['activo'] = !empty($b['activo']) ? 1 : 0;
@@ -987,7 +973,7 @@ final class AdminApi
      */
     private static function saveBannerForm(?int $id): void
     {
-        PublicApi::ensureBannersSchema();
+        Schema::ensureBanners();
         $existing = null;
         if ($id !== null) {
             $stmt = self::pdo()->prepare('SELECT * FROM banners WHERE id = ? LIMIT 1');
@@ -1062,7 +1048,7 @@ final class AdminApi
 
     private static function uploadBannerImagen(int $id): void
     {
-        PublicApi::ensureBannersSchema();
+        Schema::ensureBanners();
         $stmt = self::pdo()->prepare('SELECT id FROM banners WHERE id = ? LIMIT 1');
         $stmt->execute([$id]);
         if (!$stmt->fetch()) {
@@ -1086,14 +1072,14 @@ final class AdminApi
 
     private static function deleteBanner(int $id): void
     {
-        PublicApi::ensureBannersSchema();
+        Schema::ensureBanners();
         self::pdo()->prepare('DELETE FROM banners WHERE id = ?')->execute([$id]);
         Response::json(['ok' => true]);
     }
 
     private static function createProduct(): void
     {
-        self::ensureProductFichaColumn();
+        Schema::ensureProductFichaColumn();
         $b = self::body();
         $name = Cast::str($b['name'] ?? '');
         $categoryId = (int) ($b['category_id'] ?? 0);
@@ -1154,7 +1140,7 @@ final class AdminApi
 
     private static function updateProduct(int $id): void
     {
-        self::ensureProductFichaColumn();
+        Schema::ensureProductFichaColumn();
         $b = self::body();
         // Normalize booleans / empty brand
         if (array_key_exists('is_featured', $b)) {
@@ -1209,7 +1195,7 @@ final class AdminApi
     /** POST multipart /products/{id}/ficha — campo file|ficha_pdf → img/fichas/ + ficha_pdf_url */
     private static function uploadProductFicha(int $id): void
     {
-        self::ensureProductFichaColumn();
+        Schema::ensureProductFichaColumn();
         $stmt = self::pdo()->prepare('SELECT id, slug, ficha_pdf_url FROM products WHERE id = ? LIMIT 1');
         $stmt->execute([$id]);
         $row = $stmt->fetch();
@@ -1318,37 +1304,4 @@ final class AdminApi
         Response::json($stmt->fetch() ?: ['ok' => true]);
     }
 
-    /** Asegura columna products.ficha_pdf_url y seed del PDF Columbia HL7200 si existe en disco. */
-    public static function ensureProductFichaColumn(): void
-    {
-        static $done = false;
-        if ($done) {
-            return;
-        }
-        $done = true;
-        $pdo = self::pdo();
-        try {
-            $cols = $pdo->query('SHOW COLUMNS FROM products LIKE \'ficha_pdf_url\'')->fetchAll();
-            if (!$cols) {
-                $pdo->exec(
-                    'ALTER TABLE products
-                     ADD COLUMN ficha_pdf_url VARCHAR(500) NULL DEFAULT NULL
-                     AFTER image_url'
-                );
-            }
-        } catch (\Throwable $e) {
-            // ignore if no permission / already exists
-        }
-        try {
-            $slug = 'paletizador-alto-nivel-columbia-hl7200';
-            $url = 'img/fichas/' . $slug . '.pdf';
-            $stmt = $pdo->prepare(
-                'UPDATE products SET ficha_pdf_url = ?
-                 WHERE slug = ? AND (ficha_pdf_url IS NULL OR ficha_pdf_url = \'\')'
-            );
-            $stmt->execute([$url, $slug]);
-        } catch (\Throwable $e) {
-            // ignore
-        }
-    }
 }

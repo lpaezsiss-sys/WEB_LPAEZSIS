@@ -1,69 +1,86 @@
 # WEB_LPAEZSIS
 
-Sitio web comercial de **LPAEZsis** (catálogo, cotización, carrito y admin).
+Sitio web comercial de **LPAEZsis** (catálogo B2B, cotización, carrito y panel admin).
 
-## Estructura
+**Stack:** PHP **8.1+** (compatible 7.4 con polyfills) · MySQL · HTML/CSS/JS vanilla · deploy WebDAV a BlueHosting.
+
+## Arquitectura
 
 ```text
-site/                 ← front (HTML/CSS/JS) + api/index.php
-src/                  ← backend PHP (API + admin)
-data/                 ← dump SQL + SQLite para preview en Cursor
-tools/
-  preview_server.py   ← preview local con SQLite
-  import_sql_to_sqlite.py
+Browser  →  site/*.html + site/js/* + site/css/*
+                │
+                ▼
+         site/api/*.php  (stubs / rewrite)
+                │
+                ▼
+         site/api/index.php  →  src/bootstrap.php
+                │
+         Router ─┬─ PublicApi   (/api/…)
+                 └─ AdminApi    (/api/admin/…)
+                        │
+              Support/{Cast,Http,ProductQuery,Schema,Upload,Slug,ErrorHandler,PhpRuntime}
+                        │
+                   Database (PDO) + Auth + Response
 ```
 
-## Preview local en Cursor (sin MySQL)
+| Carpeta | Rol |
+|---------|-----|
+| `site/` | Front estático + `api/` front-controller |
+| `src/` | Backend PHP compartido (`public_html/src/` en hosting) |
+| `src/Support/` | Utilidades SOLID (casts, HTTP, queries, schema, uploads) |
+| `src/Controllers/` | Rutas públicas y admin |
+| `data/` | Dump MySQL BlueHosting + SQLite preview |
+| `tools/` | Preview local, smoke API, scripts ops |
+| `tests/` | PHPUnit (unit + integración SQLite) |
+
+## Comandos
+
+### Preview local (sin MySQL)
 
 ```bash
 python3 tools/import_sql_to_sqlite.py   # si hace falta regenerar
 python3 tools/preview_server.py
+# → http://127.0.0.1:8765/
 ```
 
-Abre http://127.0.0.1:8765/ — el preview usa SQLite y no necesita `src/` PHP.
+### Tests automatizados
 
-## Subir a BlueHosting (`prueba1.lpaezsis.cl`)
-
-### 1. Front
-Sube el **contenido** de `site/` a:
-
-`public_html/prueba1.lpaezsis.cl/`
-
-### 2. Backend PHP
-Sube (o **vuelve a subir**) la carpeta **`src/`** completa a:
-
-`public_html/src/`
-
-Debe existir: `public_html/src/bootstrap.php` y `public_html/src/polyfills.php`
-
-También actualiza `prueba1.lpaezsis.cl/api/index.php` (viene en `site/api/`).
-
-**PHP 7.4 es suficiente.** No hace falta MultiPHP ni cambiar versión por subdominio: el backend está escrito para 7.4 (polyfills + sin APIs de PHP 8).
-
-### 3. Base de datos
-1. Crea una BD MySQL en cPanel (te dará un nombre tipo `sistem29_xxx`).
-2. En phpMyAdmin **selecciona esa BD** e importa **`data/lpaezsis_bluehosting.sql`**  
-   (no uses el dump original: trae un cotejo `utf8mb4_uca1400_ai_ci` que BlueHosting no soporta).
-3. Copia `src/.env.example` → `src/.env` y completa con el **usuario/clave reales** (no dejes `tu_usuario_mysql`):
-
-```env
-DB_HOST=localhost
-DB_NAME=nombre_bd
-DB_USER=usuario_bd
-DB_PASS=clave_bd
-UPLOAD_DIR=/home/TU_USUARIO/public_html/prueba1.lpaezsis.cl/img/uploads
-UPLOAD_URL_PREFIX=/img/uploads
+```bash
+composer install
+composer test
+# o: ./vendor/bin/phpunit
 ```
 
-### 4. Probar
-- https://prueba1.lpaezsis.cl/api/health
-- https://prueba1.lpaezsis.cl/catalogo.html
-- https://prueba1.lpaezsis.cl/marcas.html
-- https://prueba1.lpaezsis.cl/admin/
+### Smoke API (hosting / staging)
 
-La contraseña admin es la del hash guardado en la tabla `admin_credentials` (la misma del backup).
+```bash
+php tools/smoke_api_php81.php https://www.lpaezsis.cl
+php tools/smoke_api_php81.php https://prueba1.lpaezsis.cl
+```
 
-## Notas
+## Deploy BlueHosting
 
-- No subas `.env` con claves al repositorio público.
-- El preview de Cursor sigue usando SQLite; BlueHosting usa MySQL + `src/`.
+Canal: **WebDAV cPanel** `https://lpaezsis.cl:2078` (también File Manager / FTP).
+
+| Origen repo | Destino hosting |
+|-------------|-----------------|
+| Contenido de `site/` | `public_html/lpaezsis.cl/` (prod) o `public_html/prueba1.lpaezsis.cl/` (staging) |
+| Carpeta `src/` | `public_html/src/` (backend compartido) |
+
+1. Copia `src/.env.example` → `public_html/src/.env` (no commitear).
+2. Importa `data/lpaezsis_bluehosting.sql` en MySQL cPanel.
+3. Verifica `https://…/api/health` → `db: ok`, `php81_active: true`.
+
+**No sobrescribir** `admin.js` de producción con una copia incompleta del repo sin consolidar.
+
+## Contratos a preservar
+
+- Respuestas JSON públicas con alias duales (`marcas`/`brands`, arrays planos en productos/sectores/banners).
+- No inventar `.webp` bajo `img/uploads/` (rompe `<picture>`).
+- Rewrite legacy `wp-content/uploads/…` → `img/products/FILE`.
+- Honeypot `website` en contact/quote/order.
+- Firmas públicas de `Upload` (`store` / `storePdf` / `storeVideo`).
+
+## Calidad / convenciones
+
+Ver `.cursorrules` (reglas para Cursor) y el freeze actual en `FREEZE.md`.
